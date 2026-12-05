@@ -32,16 +32,33 @@ class Store:
 
     @contextmanager
     def edit(self, module):
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+        """事务可嵌套：同一事务内可以同时改鱼苗批次与收获批次。
+
+        外层开启 BEGIN IMMEDIATE 并缓存各模块记录，内层复用同一连接；
+        外层退出时把所有改动过的模块一次性写回，保证来源更正与
+        收获凭据同步不会出现半更新。
+        """
+        active = self.active.get()
+        if active is not None:
+            db, cache, depth = active
+            cache.setdefault(module, self.read(db, module))
+            token = self.active.set((db, cache, depth + 1))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+            finally:
+                self.active.reset(token)
+            return
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            cache = {module: self.read(db, module)}
+            token = self.active.set((db, cache, 1))
+            try:
+                yield
+                for name, records in cache.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +75,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, cache, _depth = active
+            if module not in cache:
+                cache[module] = self.read(db, module)
+            return cache[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

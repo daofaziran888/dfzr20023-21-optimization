@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -27,5 +27,18 @@ class EntryPayload(BaseModel):
 
 
 class ActionPayload(BaseModel):
+    """动作回执：除动作名外，允许提交经办人、角色和来源核对材料。"""
+
+    model_config = ConfigDict(extra="allow")
+
     action: str
     remark: str | None = None
+    actor: str | None = None
+    role: str | None = None
+    offline: bool | None = None
+    hatchery_id: int | None = None
+    hatchery_name: str | None = None
+    registry_no: str | None = None
+    quarantine_no: str | None = None
+    files_complete: bool | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
